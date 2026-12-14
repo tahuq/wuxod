@@ -1,0 +1,5 @@
+{
+  "name": "wuxod",
+  "version": "0.1.0",
+  "description": "Nil check checks for UUIDs and IDs (typescript, single file, no dependencies)"
+}
