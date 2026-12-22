@@ -1,106 +1,67 @@
-# wuxod
+# rowuz
 
-wuxod exists because nil check on UUIDs and IDs kept going wrong in our scripts.
+Time zone data inspector CLI: rowuz shows what the zone files on a machine actually say, and where two machines would disagree.
 
-Nil check checks for UUIDs and IDs (typescript, single file, no dependencies)
+## The situation
 
-## Documentation
+Governments change clock rules, sometimes with a few weeks of notice. Operating systems, language runtimes and databases each ship their own copy of the rules and update on their own schedule. A booking made for 09:00 local can be stored correctly by one service and shown as 08:00 by another, and both believe they are right.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-
-## Quick start
+## Commands
 
 ```sh
-npx wuxod sample.uuid
+rowuz version
 ```
 
-From code:
-
-```ts
-import { run } from "./index";
-
-process.exitCode = run(["--json", "sample.uuid"]);
 ```
-
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
-
-## The problem
-
-UUID version 7 is time-ordered, version 4 is random. That alone justifies a check. Add the fact that some systems store UUIDs with braces or without hyphens.
-
-## Setup
+/usr/share/zoneinfo      2025b
+python tzdata package    2024a     older
+jvm tzdb.dat             2025b
+postgres bundled         2023c     older
+```
 
 ```sh
-npm install github:tahuq/wuxod
+rowuz transitions America/Asuncion --from 2023 --to 2027
+rowuz diff /usr/share/zoneinfo ./container-rootfs/usr/share/zoneinfo
 ```
 
-Zero dependencies; requires Node 20 or newer.
+The diff lists only zones whose future offsets differ, with the first local moment where the two part ways. Renames and link changes that do not alter any clock reading are hidden unless you ask with `--aliases`.
 
-## Checks
+## Installing
 
-- Uppercase and lowercase hex forms denote the same UUID.
-- Byte order of UUIDs differs in some Microsoft formats.
-- The nil UUID (all zeros) often slips through validation.
+Grab the single Go binary, or `go install` from a local checkout. It reads TZif files directly and carries no rule data of its own, on purpose: a diagnostic that brought its own opinion would be one more version to argue with.
 
-## Command-line options
+## Auditing stored appointments
 
-| Option | Effect |
-|---|---|
-| `--json` | emit a JSON array of findings |
-| `--no-output` | only the exit status matters |
-| `--apply` | write fixes to a new file |
-| `--stop` | halt after the first failing check |
+Given a CSV with columns for local time, zone and the UTC instant you computed when saving it:
 
-## Not supported
-
-No automatic repair of broken identifiers; they are listed instead.
-
-## Common questions
-
-**Why not a full framework?**
-This is meant to be dropped into a script without adding a dependency tree.
-
-**Does it touch the original UUIDs and IDs?**
-Never. Fixes, if requested, go to a new file.
-
-**Same input, same output?**
-Yes, byte for byte.
-
-**CI friendly?**
-Yes; exit status plus optional JSON.
-
-
-## Reporting issues
-
-Open an issue with the smallest identifier that shows the problem.
-
-## Reference
-
-UUID version 7 is time-ordered, version 4 is random. Some systems store UUIDs with braces or without hyphens. Uppercase and lowercase hex forms denote the same UUID. Byte order of UUIDs differs in some Microsoft formats. The nil UUID (all zeros) often slips through validation. ULIDs use Crockford base32 and sort lexically by time.
-
-## Example run
-
-```
-[FIXABLE] wuxod identifier=1 UUID version 7 is time-ordered, version 4 is random
-[FIXABLE] wuxod identifier=2 some systems store UUIDs with braces or without hyphens
-[FIXABLE] wuxod identifier=3 uppercase and lowercase hex forms denote the same UUID
-[FIXABLE] wuxod identifier=4 byte order of UUIDs differs in some Microsoft formats
-[FIXABLE] wuxod identifier=5 the nil UUID (all zeros) often slips through validation
-[WARN] wuxod identifier=6 ULIDs use Crockford base32 and sort lexically by time
-[WARN] wuxod identifier=7 UUID version 7 is time-ordered, version 4 is random
-[FIXABLE] wuxod identifier=8 some systems store UUIDs with braces or without hyphens
-[WARN] wuxod identifier=9 uppercase and lowercase hex forms denote the same UUID
+```sh
+rowuz audit bookings.csv
 ```
 
-## How it is tested
+Each row whose instant no longer matches current rules is printed with both values. Run this after updating tzdata, before customers notice.
 
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
+The better long term design is to store the wall clock time and the zone name for future events and derive the instant when needed. rowuz's audit is for systems that did not.
 
-## Principles
+## Odd local times
 
-Unclear input is flagged rather than interpreted. Fails closed; options open it up. Everything is a command-line option.
+```sh
+rowuz resolve "02:30 on last Sunday of March" Europe/Lisbon
+```
 
-## Releases
+A time inside a spring gap does not exist, and one inside an autumn overlap happens twice. The command says which case applies and shows the candidates, instead of picking one the way most libraries quietly do.
 
-- No release yet.
+## Options
+
+`--json` for programs, `--posix` to print the footer rule that governs years past the last listed transition, and `--root DIR` to treat a mounted image as the system under inspection.
+
+## Caveats
+
+Abbreviations such as IST or CST are printed as the files record them and should not be parsed back, since several regions share them. Dates before 1970 are included for completeness, yet the source database itself warns that much of that history is approximate. On Windows there is no system zoneinfo directory, so you must point `--root` at a copy.
+
+## Containers and runtimes
+
+Slim base images often omit tzdata altogether, in which case many libraries fall back to UTC without raising anything. `rowuz version` prints `absent` for that source and exits 3, so a build step can refuse the image. Java is a separate trap, because the virtual machine keeps its own compiled database and ignores operating system updates until the runtime itself is upgraded. Databases vary: some can be configured to read the system files, and doing so removes one moving part.
+
+## Exit status
+
+0 when every source agrees, 1 when any pair differs in a future offset, 3 when a source is missing.
